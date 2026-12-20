@@ -21,11 +21,11 @@ from PyQt5.QtWidgets import (
     QMessageBox,
     QGroupBox,
     QSplitter,
-    QToolTip,
 )
 
 from matplotlib.figure import Figure
 from matplotlib.colors import TwoSlopeNorm
+from matplotlib import colormaps
 from matplotlib.backends.backend_qt5agg import (
     FigureCanvasQTAgg as FigureCanvas,
     NavigationToolbar2QT as NavigationToolbar,
@@ -229,11 +229,17 @@ class MainWindow(QMainWindow):
 
         self.tickers = TICKERS.copy()
 
-        # Financial data
+        # ----------------------------------------------------
+        # Financial Data
+        # ----------------------------------------------------
+
         self.prices = pd.DataFrame()
         self.daily_returns = pd.DataFrame()
 
-        # Price download state
+        # ----------------------------------------------------
+        # Price Download State
+        # ----------------------------------------------------
+
         self.loading = False
         self.queued_dates = None
         self.active_request_superseded = False
@@ -262,11 +268,11 @@ class MainWindow(QMainWindow):
         # Correlation Matrix Hover State
         # ----------------------------------------------------
 
-        # Maps Matplotlib tick-label artists to tickers.
-        self.correlation_label_map = {}
+        self.correlation_tickers = []
+        self.correlation_values = pd.DataFrame()
 
-        self.current_correlation_hover_ticker = None
-        self.current_correlation_hover_label = None
+        self.correlation_annotation = None
+        self.current_correlation_hover_cell = None
 
         # ----------------------------------------------------
         # Build Interface
@@ -332,7 +338,7 @@ class MainWindow(QMainWindow):
                 break
 
         # ----------------------------------------------------
-        # Update Visible Price Plot Tooltip
+        # Update Visible Price Plot Annotation
         # ----------------------------------------------------
 
         if (
@@ -346,21 +352,31 @@ class MainWindow(QMainWindow):
             self.canvas.draw_idle()
 
         # ----------------------------------------------------
-        # Update Visible Correlation Label Tooltip
+        # Update Visible Correlation Annotation
         # ----------------------------------------------------
 
-        if self.current_correlation_hover_ticker == ticker:
+        if (
+            self.current_correlation_hover_cell is not None
+            and self.correlation_annotation is not None
+            and self.correlation_annotation.get_visible()
+        ):
 
-            QToolTip.showText(
-                self.correlation_canvas.mapToGlobal(
-                    self.correlation_canvas.rect().center()
-                ),
-                self.get_fund_tooltip(ticker),
-                self.correlation_canvas,
-            )
+            row, col = self.current_correlation_hover_cell
 
-            # Allow the next mouse movement to reposition it.
-            self.current_correlation_hover_label = None
+            if row < len(self.correlation_tickers) and col < len(
+                self.correlation_tickers
+            ):
+
+                ticker1 = self.correlation_tickers[row]
+                ticker2 = self.correlation_tickers[col]
+
+                if ticker in (ticker1, ticker2):
+
+                    self.correlation_annotation.set_text(
+                        self.format_correlation_annotation(row, col)
+                    )
+
+                    self.correlation_canvas.draw_idle()
 
     # ========================================================
     # Create Interface
@@ -423,7 +439,7 @@ class MainWindow(QMainWindow):
             "Percent Change (Cumulative Total Return)"
         )
 
-        self.percent_change_checkbox.setChecked(False)
+        self.percent_change_checkbox.setChecked(True)
 
         layout.addWidget(self.percent_change_checkbox)
 
@@ -447,7 +463,6 @@ class MainWindow(QMainWindow):
 
         self.dataset_list = QListWidget()
 
-        # Enable standard Qt item tooltips.
         self.dataset_list.setMouseTracking(True)
         self.dataset_list.viewport().setMouseTracking(True)
 
@@ -457,9 +472,8 @@ class MainWindow(QMainWindow):
 
             item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
 
-            item.setCheckState(Qt.Checked if index == 0 else Qt.Unchecked)
+            item.setCheckState(Qt.Unchecked if ticker == "VFORX" else Qt.Checked)
 
-            # Initial tooltip while metadata downloads.
             item.setToolTip(f"Retrieving fund name...\nTicker: {ticker}")
 
             self.dataset_list.addItem(item)
@@ -549,13 +563,12 @@ class MainWindow(QMainWindow):
 
         self.correlation_canvas = PlotCanvas(self)
 
-        # Enable mouse movement detection.
         self.correlation_canvas.setMouseTracking(True)
 
         layout.addWidget(self.correlation_canvas)
 
         # ----------------------------------------------------
-        # NEW: Correlation Axis Label Hover Events
+        # Matplotlib Correlation Cell Hover Events
         # ----------------------------------------------------
 
         self.correlation_canvas.mpl_connect(
@@ -761,23 +774,24 @@ class MainWindow(QMainWindow):
         # Titles and Labels
         # ----------------------------------------------------
 
-        axes.set_xlabel("Date")
+        axes.set_xlabel("Date", fontsize=20)
 
         if show_percent_change:
 
-            axes.set_title("Cumulative Total Return")
+            axes.set_title("Cumulative Total Return", fontsize=20)
 
-            axes.set_ylabel("Total Return (%)")
+            axes.set_ylabel("Total Return (%)", fontsize=20)
 
             axes.axhline(0, color="gray", linestyle="--", linewidth=0.8)
 
         else:
 
-            axes.set_title("Adjusted Closing Prices")
+            axes.set_title("Adjusted Closing Prices", fontsize=20)
 
-            axes.set_ylabel("Adjusted Price ($)")
+            axes.set_ylabel("Adjusted Price ($)", fontsize=20)
 
         axes.grid(True, alpha=0.3)
+        axes.tick_params(axis="both", labelsize=20)
 
         # ----------------------------------------------------
         # Date Formatting
@@ -796,7 +810,7 @@ class MainWindow(QMainWindow):
 
         if plotted_count > 0:
 
-            axes.legend(loc="best")
+            axes.legend(loc="best", fontsize=20)
 
         elif self.prices.empty:
 
@@ -815,7 +829,7 @@ class MainWindow(QMainWindow):
             xy=(0, 0),
             xytext=(15, 15),
             textcoords="offset points",
-            fontsize=10,
+            fontsize=20,
             color="black",
             bbox=dict(
                 boxstyle="round,pad=0.5",
@@ -897,92 +911,200 @@ class MainWindow(QMainWindow):
             self.canvas.draw_idle()
 
     # ========================================================
-    # Correlation Matrix: Mouse Hover on Axis Labels
+    # Format Correlation Cell Annotation
+    # ========================================================
+
+    def format_correlation_annotation(self, row, col):
+        """
+        Return a formatted annotation containing both
+        dynamically downloaded fund names, ticker symbols,
+        and their calculated Pearson correlation.
+        """
+
+        ticker1 = self.correlation_tickers[row]
+        ticker2 = self.correlation_tickers[col]
+
+        name1 = self.get_fund_name(ticker1)
+        name2 = self.get_fund_name(ticker2)
+
+        value = self.correlation_values.iloc[row, col]
+
+        if pd.isna(value):
+            correlation_text = "N/A"
+        else:
+            correlation_text = f"{value:.4f}"
+
+        return (
+            f"Fund 1: {name1}\n"
+            f"Ticker: {ticker1}\n\n"
+            f"Fund 2: {name2}\n"
+            f"Ticker: {ticker2}\n\n"
+            f"Pearson Correlation: {correlation_text}"
+        )
+
+    # ========================================================
+    # Create Correlation Annotation
+    # ========================================================
+
+    def create_correlation_annotation(self):
+        """
+        Create a Matplotlib annotation box that displays
+        information about the hovered correlation cell.
+        """
+
+        axes = self.correlation_canvas.axes
+
+        self.correlation_annotation = axes.annotate(
+            "",
+            xy=(0, 0),
+            xytext=(20, 20),
+            xycoords="data",
+            textcoords="offset points",
+            fontsize=20,
+            color="black",
+            ha="left",
+            va="bottom",
+            bbox=dict(
+                boxstyle="round,pad=0.7",
+                facecolor="#fff9df",
+                edgecolor="#777777",
+                linewidth=1.2,
+                alpha=0.98,
+            ),
+            zorder=1000,
+            annotation_clip=False,
+        )
+
+        self.correlation_annotation.set_visible(False)
+        self.correlation_annotation.set_clip_on(False)
+
+    # ========================================================
+    # Correlation Matrix Mouse Hover
     # ========================================================
 
     def on_correlation_hover(self, event):
         """
-        Detect whether the mouse is over an X-axis or
-        Y-axis ticker label in the correlation matrix.
-
-        Display the dynamically downloaded fund name
-        using a Qt tooltip.
+        Detect which correlation matrix cell is under
+        the cursor and display a Matplotlib annotation
+        with both downloaded fund names.
         """
 
-        hovered_ticker = None
-        hovered_label = None
+        annotation = self.correlation_annotation
 
-        # ----------------------------------------------------
-        # Detect Label Under Mouse
-        # ----------------------------------------------------
-
-        for label_artist, ticker in self.correlation_label_map.items():
-
-            if not label_artist.get_visible():
-                continue
-
-            contains, details = label_artist.contains(event)
-
-            if contains:
-
-                hovered_ticker = ticker
-                hovered_label = label_artist
-                break
-
-        # ----------------------------------------------------
-        # No Label Under Mouse
-        # ----------------------------------------------------
-
-        if hovered_ticker is None:
-
-            self.hide_correlation_tooltip()
+        if annotation is None:
             return
 
         # ----------------------------------------------------
-        # Avoid Repeated Tooltip Updates
+        # Ensure Mouse Is Inside Correlation Axes
         # ----------------------------------------------------
 
         if (
-            hovered_ticker == self.current_correlation_hover_ticker
-            and hovered_label is self.current_correlation_hover_label
+            event.inaxes != self.correlation_canvas.axes
+            or event.xdata is None
+            or event.ydata is None
         ):
+
+            self.hide_correlation_annotation()
+            return
+
+        n = len(self.correlation_tickers)
+
+        if n == 0:
+            self.hide_correlation_annotation()
             return
 
         # ----------------------------------------------------
-        # Show Downloaded Fund Name
+        # Identify Cell Under Cursor
         # ----------------------------------------------------
 
-        tooltip_text = self.get_fund_tooltip(hovered_ticker)
+        col = int(np.floor(event.xdata + 0.5))
+        row = int(np.floor(event.ydata + 0.5))
 
-        # Matplotlib event coordinates are measured from
-        # the bottom-left. Qt uses top-left coordinates.
-        qt_x = int(event.x)
-        qt_y = int(self.correlation_canvas.height() - event.y)
+        if not (0 <= row < n and 0 <= col < n):
 
-        from PyQt5.QtCore import QPoint
+            self.hide_correlation_annotation()
+            return
 
-        local_position = QPoint(qt_x + 15, qt_y + 15)
+        # ----------------------------------------------------
+        # Update Annotation Text
+        # ----------------------------------------------------
 
-        global_position = self.correlation_canvas.mapToGlobal(local_position)
+        cell = (row, col)
 
-        QToolTip.showText(global_position, tooltip_text, self.correlation_canvas)
+        if cell != self.current_correlation_hover_cell or not annotation.get_visible():
 
-        self.current_correlation_hover_ticker = hovered_ticker
+            annotation.set_text(self.format_correlation_annotation(row, col))
 
-        self.current_correlation_hover_label = hovered_label
+        self.current_correlation_hover_cell = cell
+
+        # ----------------------------------------------------
+        # Anchor Annotation to Cursor Position
+        # ----------------------------------------------------
+
+        annotation.xy = (event.xdata, event.ydata)
+
+        # ----------------------------------------------------
+        # Keep Annotation Inside the Figure
+        # ----------------------------------------------------
+
+        figure = self.correlation_canvas.figure
+
+        renderer = self.correlation_canvas.get_renderer()
+
+        # Determine annotation size using the renderer.
+        annotation.set_visible(True)
+
+        # First position above and to the right.
+        annotation.set_position((18, 18))
+        annotation.set_ha("left")
+        annotation.set_va("bottom")
+
+        # Estimate the annotation bounding box.
+        bbox = annotation.get_window_extent(renderer)
+
+        figure_width = figure.bbox.width
+        figure_height = figure.bbox.height
+
+        # Move left if the annotation would extend
+        # beyond the right edge of the figure.
+        if bbox.x1 > figure_width - 8:
+
+            annotation.set_position((-18, 18))
+            annotation.set_ha("right")
+
+        # Recalculate after horizontal adjustment.
+        bbox = annotation.get_window_extent(renderer)
+
+        # Move below the cursor if the annotation
+        # would extend beyond the top of the figure.
+        if bbox.y1 > figure_height - 8:
+
+            x_offset = annotation.get_position()[0]
+
+            annotation.set_position((x_offset, -18))
+
+            annotation.set_va("top")
+
+        self.correlation_canvas.draw_idle()
 
     # ========================================================
-    # Hide Correlation Tooltip
+    # Hide Correlation Annotation
     # ========================================================
 
-    def hide_correlation_tooltip(self):
+    def hide_correlation_annotation(self):
 
-        if self.current_correlation_hover_ticker is not None:
+        annotation = self.correlation_annotation
 
-            QToolTip.hideText()
+        if annotation is None:
+            return
 
-            self.current_correlation_hover_ticker = None
-            self.current_correlation_hover_label = None
+        if annotation.get_visible():
+
+            annotation.set_visible(False)
+
+            self.correlation_canvas.draw_idle()
+
+        self.current_correlation_hover_cell = None
 
     # ========================================================
     # Mouse Leaves Correlation Figure
@@ -990,7 +1112,7 @@ class MainWindow(QMainWindow):
 
     def on_correlation_leave(self, event):
 
-        self.hide_correlation_tooltip()
+        self.hide_correlation_annotation()
 
     # ========================================================
     # Display Correlation Message
@@ -998,14 +1120,16 @@ class MainWindow(QMainWindow):
 
     def show_correlation_message(self, message):
 
-        self.hide_correlation_tooltip()
+        self.hide_correlation_annotation()
 
-        # Clear old label references.
-        self.correlation_label_map = {}
+        self.correlation_tickers = []
+        self.correlation_values = pd.DataFrame()
 
         axes = self.correlation_canvas.axes
 
         axes.clear()
+
+        self.correlation_annotation = None
 
         axes.set_xticks([])
         axes.set_yticks([])
@@ -1017,7 +1141,7 @@ class MainWindow(QMainWindow):
             ha="center",
             va="center",
             transform=axes.transAxes,
-            fontsize=11,
+            fontsize=20,
         )
 
         self.correlation_canvas.draw_idle()
@@ -1068,19 +1192,24 @@ class MainWindow(QMainWindow):
             method="pearson", min_periods=MIN_CORRELATION_OBSERVATIONS
         )
 
+        # Store data for correlation hover annotations.
+        self.correlation_tickers = selected_tickers.copy()
+        self.correlation_values = correlation_matrix.copy()
+
+        self.current_correlation_hover_cell = None
+
         # ----------------------------------------------------
         # Prepare Heatmap
         # ----------------------------------------------------
 
-        self.hide_correlation_tooltip()
-        self.correlation_label_map = {}
+        self.hide_correlation_annotation()
 
         axes = self.correlation_canvas.axes
         axes.clear()
 
-        matrix_values = np.ma.masked_invalid(correlation_matrix.to_numpy(dtype=float))
+        self.correlation_annotation = None
 
-        from matplotlib import colormaps
+        matrix_values = np.ma.masked_invalid(correlation_matrix.to_numpy(dtype=float))
 
         cmap = colormaps["RdBu"].copy()
         cmap.set_bad(color="#e5e5e5")
@@ -1105,28 +1234,6 @@ class MainWindow(QMainWindow):
         axes.set_yticklabels(selected_tickers)
 
         axes.tick_params(axis="both", which="both", length=0)
-
-        # ----------------------------------------------------
-        # NEW: Register X-Axis Labels for Hover Detection
-        # ----------------------------------------------------
-
-        for label, ticker in zip(axes.get_xticklabels(), selected_tickers):
-
-            # Associate this text artist with its ticker.
-            self.correlation_label_map[label] = ticker
-
-            # Enable hit testing for the label.
-            label.set_picker(True)
-
-        # ----------------------------------------------------
-        # NEW: Register Y-Axis Labels for Hover Detection
-        # ----------------------------------------------------
-
-        for label, ticker in zip(axes.get_yticklabels(), selected_tickers):
-
-            self.correlation_label_map[label] = ticker
-
-            label.set_picker(True)
 
         # ----------------------------------------------------
         # Correlation Values
@@ -1156,7 +1263,7 @@ class MainWindow(QMainWindow):
                     ha="center",
                     va="center",
                     color=text_color,
-                    fontsize=10,
+                    fontsize=20,
                     fontweight="medium",
                 )
 
@@ -1172,7 +1279,13 @@ class MainWindow(QMainWindow):
 
         axes.tick_params(which="minor", bottom=False, left=False)
 
-        axes.set_title("Adjusted Daily Total Return Correlations", fontsize=11, pad=14)
+        axes.set_title("Adjusted Daily Total Return Correlations", fontsize=20, pad=14)
+
+        # ----------------------------------------------------
+        # Create Matplotlib Hover Annotation
+        # ----------------------------------------------------
+
+        self.create_correlation_annotation()
 
         self.correlation_canvas.figure.tight_layout()
         self.correlation_canvas.draw_idle()
