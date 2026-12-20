@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 import yfinance as yf
 
-from PyQt5.QtCore import Qt, QDate, QThread, pyqtSignal
+from PyQt5.QtCore import Qt, QDate, QThread, pyqtSignal, QTimer
 from PyQt5.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -280,10 +280,18 @@ class MainWindow(QMainWindow):
 
         self.create_interface()
 
+        QTimer.singleShot(
+            0,
+            lambda: self.main_splitter.setSizes([1000, 1000])
+        )        
+
         self.status_label.setText("Select dates and click Refresh Prices.")
 
         # Retrieve fund names in the background.
         self.start_fund_name_download()
+
+        # Automatically populate plots on startup.
+        QTimer.singleShot(0, self.download_prices)        
 
     # ========================================================
     # Automatic Fund Name Retrieval
@@ -1233,7 +1241,7 @@ class MainWindow(QMainWindow):
 
         axes.set_yticklabels(selected_tickers)
 
-        axes.tick_params(axis="both", which="both", length=0)
+        axes.tick_params(axis="both", which="both", length=0, labelsize=20)
 
         # ----------------------------------------------------
         # Correlation Values
