@@ -15,8 +15,8 @@ N_SIMULATIONS = 10_000
 N_YEARS = 40
 SEED = 42
 
-INITIAL_PORTFOLIO = 1_900_000.0
-INITIAL_WITHDRAWAL_RATE = 0.035
+INITIAL_PORTFOLIO = 2.7e6
+INITIAL_WITHDRAWAL_RATE = 0.037
 INITIAL_SPENDING = INITIAL_PORTFOLIO * INITIAL_WITHDRAWAL_RATE
 
 # Two-sided guardrails
@@ -27,7 +27,7 @@ SPENDING_DECREASE = 0.10
 
 # Optional spending constraints, in today's dollars.
 # Set to None to disable.
-SPENDING_FLOOR = None
+SPENDING_FLOOR = 56000
 SPENDING_CEILING = None
 
 ALLOCATIONS = {
@@ -279,7 +279,7 @@ def plot_results(results, model="Bootstrap"):
     years = np.arange(N_YEARS + 1)
     spend_years = np.arange(1, N_YEARS + 1)
 
-    fig, axes = plt.subplots(2, 2, figsize=(15, 10))
+    fig, axes = plt.subplots(2, 3, figsize=(15, 10))
 
     for allocation in ALLOCATIONS:
         for strategy, style in [("Fixed", "--"), ("Guardrails", "-")]:
@@ -290,15 +290,19 @@ def plot_results(results, model="Bootstrap"):
 
             median_balance = np.median(balances, axis=0)
             p10_balance = np.percentile(balances, 10, axis=0)
+            p25_balance = np.percentile(balances, 25, axis=0)
 
             median_spending = np.median(spending, axis=0)
             p10_spending = np.percentile(spending, 10, axis=0)
+            p_25_spending = np.percentile(spending, 25, axis=0)
 
             label = f"{allocation} {strategy}"
 
             axes[0, 0].plot(years, median_balance / 1e6, linestyle=style, label=label)
 
             axes[0, 1].plot(years, p10_balance / 1e6, linestyle=style, label=label)
+
+            axes[0, 2].plot(years, p25_balance / 1e6, linestyle=style, label=label)
 
             axes[1, 0].plot(
                 spend_years, median_spending / 1000, linestyle=style, label=label
@@ -308,11 +312,17 @@ def plot_results(results, model="Bootstrap"):
                 spend_years, p10_spending / 1000, linestyle=style, label=label
             )
 
+            axes[1, 2].plot(
+                spend_years, p_25_spending / 1000, linestyle=style, label=label
+            )
+
     titles = [
         "Median Real Portfolio Balance",
         "10th Percentile Real Portfolio Balance",
+        "25th Percentile Real Portfolio Balance",
         "Median Annual Real Spending",
         "10th Percentile Annual Real Spending",
+        "25th Percentile Annual Real Spending",
     ]
 
     for ax, title in zip(axes.flat, titles):
@@ -323,8 +333,10 @@ def plot_results(results, model="Bootstrap"):
 
     axes[0, 0].set_ylabel("Millions of dollars")
     axes[0, 1].set_ylabel("Millions of dollars")
+    axes[0, 2].set_ylabel("Millions of dollars")
     axes[1, 0].set_ylabel("Thousands of dollars")
     axes[1, 1].set_ylabel("Thousands of dollars")
+    axes[1, 2].set_ylabel("Thousands of dollars")
 
     fig.suptitle(f"{model}: Fixed Spending vs Two-Sided Guardrails", fontsize=14)
 
