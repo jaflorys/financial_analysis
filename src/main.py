@@ -280,10 +280,7 @@ class MainWindow(QMainWindow):
 
         self.create_interface()
 
-        QTimer.singleShot(
-            0,
-            lambda: self.main_splitter.setSizes([1000, 1000])
-        )        
+        QTimer.singleShot(0, lambda: self.main_splitter.setSizes([1000, 1000]))
 
         self.status_label.setText("Select dates and click Refresh Prices.")
 
@@ -291,7 +288,7 @@ class MainWindow(QMainWindow):
         self.start_fund_name_download()
 
         # Automatically populate plots on startup.
-        QTimer.singleShot(0, self.download_prices)        
+        QTimer.singleShot(0, self.download_prices)
 
     # ========================================================
     # Automatic Fund Name Retrieval
